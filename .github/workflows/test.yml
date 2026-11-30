@@ -1,0 +1,97 @@
+# Unit tests and the basic-project test (e2e/README.md) on every push and pull request,
+# on a fake VocalStack: no secrets. On main and on manual runs the same test also runs
+# against the real VocalStack, when the repository has a VOCALSTACK_API_KEY secret
+# (Read + Write; each run transcribes one 6-second file on that key's account).
+
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - name: basic project on the fake VocalStack
+        run: e2e/run.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-logs
+          path: e2e/.logs
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  e2e-real:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # `secrets` cannot be read in a job's `if`: this step says whether there is a key.
+      - name: is there a key?
+        id: key
+        env:
+          VOCALSTACK_API_KEY: ${{ secrets.VOCALSTACK_API_KEY }}
+        run: |
+          if [ -n "$VOCALSTACK_API_KEY" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No VOCALSTACK_API_KEY secret: the test against the real VocalStack is skipped."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.set == 'true'
+      - uses: pnpm/action-setup@v4
+        if: steps.key.outputs.set == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.set == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.key.outputs.set == 'true'
+      - run: pnpm exec playwright-core install --with-deps chromium
+        if: steps.key.outputs.set == 'true'
+      - name: basic project on the real VocalStack
+        if: steps.key.outputs.set == 'true'
+        env:
+          VOCALSTACK_API_URL: https://api.vocalstack.com
+          VOCALSTACK_API_KEY: ${{ secrets.VOCALSTACK_API_KEY }}
+        run: e2e/run.sh
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.key.outputs.set == 'true'
+        with:
+          name: e2e-real-logs
+          path: e2e/.logs
+          include-hidden-files: true
+          if-no-files-found: ignore

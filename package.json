@@ -1,6 +1,6 @@
 {
   "name": "@vocalstack/payload",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "VocalStack for Payload CMS: transcribe audio, translate it into other languages and read it aloud, kept in your own database and storage.",
   "license": "MIT",
   "type": "module",
@@ -32,13 +32,14 @@
     "react": "^19.0.0"
   },
   "devDependencies": {
-    "@payloadcms/ui": "3.80.0",
+    "@payloadcms/ui": "3.94.2",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
-    "next": "16.2.1",
-    "payload": "3.80.0",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
+    "next": "16.4.6",
+    "payload": "3.94.2",
+    "playwright-core": "1.64.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "^5.6.0"
   },
   "repository": {
@@ -50,6 +51,6 @@
   },
   "packageManager": "pnpm@10.15.1",
   "dependencies": {
-    "@vocalstack/js-sdk": "2.2.0"
+    "@vocalstack/js-sdk": "2.3.1"
   }
 }

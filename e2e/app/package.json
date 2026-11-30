@@ -1,0 +1,25 @@
+{
+  "name": "vocalstack-payload-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev"
+  },
+  "dependencies": {
+    "@payloadcms/db-sqlite": "3.94.2",
+    "@payloadcms/next": "3.94.2",
+    "@payloadcms/ui": "3.94.2",
+    "@vocalstack/payload": "file:../.pack/vocalstack-payload.tgz",
+    "graphql": "16.11.0",
+    "next": "16.4.6",
+    "payload": "3.94.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.6.0"
+  },
+  "packageManager": "pnpm@10.15.1"
+}

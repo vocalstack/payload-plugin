@@ -1,3 +1,12 @@
 node_modules
 *.tsbuildinfo
 .DS_Store
+
+# e2e/run.sh
+e2e/.logs
+e2e/.data
+e2e/.pack
+e2e/app/.next
+e2e/app/next-env.d.ts
+e2e/app/AGENTS.md
+e2e/app/app/(payload)/admin/importMap.js

@@ -55,6 +55,9 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm test
+          # The basic-project test on the fake VocalStack (e2e/README.md): no version publishes without it.
+          pnpm exec playwright-core install --with-deps chromium
+          e2e/run.sh
       - name: npm publish
         if: steps.v.outputs.publish == 'true'
         run: |

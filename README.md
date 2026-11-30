@@ -233,4 +233,6 @@ Cancel redirects with `?error=access_denied&state=…`; `DELETE /api/vocalstack/
 
 ## Releasing
 
-Bump `version` in `package.json` and push to `main`. The `publish` workflow runs the tests (`pnpm test`: a build, then `node --test` over `test/`), publishes that version to npm (trusted publishing, with provenance), tags `v<version>` and creates the GitHub release. A version npm already has is skipped. A prerelease (`0.5.0-beta.1`) goes to the `next` dist-tag. Nobody publishes from a laptop.
+Bump `version` in `package.json` and push to `main`. The `publish` workflow runs the tests (`pnpm test`: a build, then `node --test` over `test/`; then `e2e/run.sh`, the plugin in a basic Payload project in a browser, on a fake VocalStack: see [e2e/README.md](e2e/README.md)), publishes that version to npm (trusted publishing, with provenance), tags `v<version>` and creates the GitHub release. A version npm already has is skipped. A prerelease (`0.5.0-beta.1`) goes to the `next` dist-tag. Nobody publishes from a laptop.
+
+The `test` workflow runs the same two on every push and pull request, and on `main` runs the basic project against the real VocalStack too when the repository has a `VOCALSTACK_API_KEY` secret.
