@@ -2,7 +2,7 @@ import type { CollectionSlug, Endpoint } from 'payload'
 
 import type { AudioFieldConfig, StatusResponse, TranscriptSentence, VocalStackPluginOptions } from '../types.js'
 
-import { DEFAULT_API_URL, VocalStackAPI } from '../api.js'
+import { DEFAULT_API_URL, USER_AGENT, VocalStackAPI } from '../api.js'
 import { resolveAPIKey } from '../settings.js'
 import { attachWords } from '../text.js'
 import { apiError, checkJob, locate, refileWith, toSentences } from './transcribe.js'
@@ -114,7 +114,7 @@ export function streamEndpoint(collection: CollectionSlug, options: VocalStackPl
 
           const wsURL = `${apiURL.replace(/^http/, 'ws')}/v1/transcriptions/${encodeURIComponent(transcriptionId)}/subscribe`
           // Node's WebSocket (undici) takes headers, which the DOM type does not know about.
-          socket = new WebSocket(wsURL, { headers: { authorization: `Bearer ${apiKey}` } } as unknown as string[])
+          socket = new WebSocket(wsURL, { headers: { authorization: `Bearer ${apiKey}`, 'user-agent': USER_AGENT } } as unknown as string[])
           socket.onmessage = (message) => {
             let frame: Frame
             try {

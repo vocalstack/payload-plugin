@@ -1,4 +1,4 @@
-import { DEFAULT_API_URL, VocalStackAPI } from '../api.js';
+import { DEFAULT_API_URL, USER_AGENT, VocalStackAPI } from '../api.js';
 import { resolveAPIKey } from '../settings.js';
 import { attachWords } from '../text.js';
 import { apiError, checkJob, locate, refileWith, toSentences } from './transcribe.js';
@@ -87,7 +87,7 @@ export function streamEndpoint(collection, options, rowFields) {
                     heartbeat = setInterval(() => !closed && controller.enqueue(encoder.encode(': ping\n\n')), 15000);
                     const wsURL = `${apiURL.replace(/^http/, 'ws')}/v1/transcriptions/${encodeURIComponent(transcriptionId)}/subscribe`;
                     // Node's WebSocket (undici) takes headers, which the DOM type does not know about.
-                    socket = new WebSocket(wsURL, { headers: { authorization: `Bearer ${apiKey}` } });
+                    socket = new WebSocket(wsURL, { headers: { authorization: `Bearer ${apiKey}`, 'user-agent': USER_AGENT } });
                     socket.onmessage = (message) => {
                         let frame;
                         try {

@@ -64,7 +64,7 @@ key, `User-Agent`, the file's size), and logs anything else it is asked to `.log
 5. **Transcribe**: click the plugin's button on the edit view; the plugin answers 202 and the document has `status: processing` and a `transcriptionId`.
 6. **Progress shows**: the phase line under the button, fed by the plugin's live stream (on the fake, with its percentage).
 7. **Transcript saved**: the button reads "Transcribe again", and the document has `status: done`, the text (at least five words; on the fake, the exact text), timed sentences with words, a language and `transcribedAt`. The field shows the same words.
-8. **Still there after a reload**. On the fake it then checks what VocalStack was sent: the pasted key on every call, the file's own bytes and name, one create, and `User-Agent: VocalStack-Payload/<package version>` on every HTTP call.
+8. **Still there after a reload**. On the fake it then checks what VocalStack was sent: the pasted key on every call, the file's own bytes and name, one create, and `User-Agent: VocalStack-Payload/<package version>` on every call, the live socket included.
 
 ## What it does not cover
 

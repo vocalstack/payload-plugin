@@ -186,8 +186,8 @@ try {
     assert.ok(http.some((c) => c.path === `/v1/transcriptions/${saved.transcriptionId}/transcript`))
     assert.ok(calls.some((c) => c.method === 'SOCKET' && c.path === `/v1/transcriptions/${saved.transcriptionId}/subscribe`))
     for (const c of calls) assert.equal(c.key, KEY, `${c.method} ${c.path}`)
-    for (const c of http) assert.equal(c.userAgent, `VocalStack-Payload/${VERSION}`, `${c.method} ${c.path}`)
-    return `${http.length} calls to VocalStack, each as VocalStack-Payload/${VERSION}`
+    for (const c of calls) assert.equal(c.userAgent, `VocalStack-Payload/${VERSION}`, `${c.method} ${c.path}`)
+    return `${http.length} calls to VocalStack and the live socket, each as VocalStack-Payload/${VERSION}`
   })
 } catch {
   // Reported by step().
