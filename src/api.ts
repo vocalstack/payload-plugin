@@ -193,7 +193,7 @@ export class VocalStackAPI {
     return call(
       () =>
         this.sdk.transcriptions.create(
-          { name: opts.name, settings: opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : undefined, url } as never,
+          { name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) }, url } as never,
           { idempotencyKey: opts.idempotencyKey },
         ) as unknown as Promise<Transcription>,
     )
@@ -203,7 +203,7 @@ export class VocalStackAPI {
     return call(
       () =>
         this.sdk.transcriptions.create(
-          { file, fileName, name: opts.name, settings: opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : undefined } as never,
+          { file, fileName, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) } } as never,
           { idempotencyKey: opts.idempotencyKey },
         ) as unknown as Promise<Transcription>,
     )

@@ -100,10 +100,10 @@ export class VocalStackAPI {
         return call(() => this.sdk.me.get());
     }
     transcribeURL(url, opts) {
-        return call(() => this.sdk.transcriptions.create({ name: opts.name, settings: opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : undefined, url }, { idempotencyKey: opts.idempotencyKey }));
+        return call(() => this.sdk.transcriptions.create({ name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) }, url }, { idempotencyKey: opts.idempotencyKey }));
     }
     transcribeFile(file, fileName, opts) {
-        return call(() => this.sdk.transcriptions.create({ file, fileName, name: opts.name, settings: opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : undefined }, { idempotencyKey: opts.idempotencyKey }));
+        return call(() => this.sdk.transcriptions.create({ file, fileName, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) } }, { idempotencyKey: opts.idempotencyKey }));
     }
     async job(transcriptionId) {
         try {

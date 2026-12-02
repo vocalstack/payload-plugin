@@ -303,6 +303,7 @@ test("a link VocalStack's fetch was refused is transcribed again from the file's
   assert.deepEqual(saved, [{ error: null, status: 'processing', transcriptionId: 'tx-2' }])
   assert.equal(sent.method, 'POST')
   assert.ok(sent.body instanceof FormData, 'the bytes are uploaded, not the link sent again')
+  assert.deepEqual(JSON.parse(String(sent.body.get('options'))).settings, { summary: true, title: true, summaryTranslations: true })
 })
 
 test('a link failure that bytes cannot fix (too long) fails as before', async () => {
