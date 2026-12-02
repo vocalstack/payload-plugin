@@ -81,7 +81,7 @@ export function streamEndpoint(collection: CollectionSlug, options: VocalStackPl
           // VocalStack signals the end several ways (progress, state, socket close); check once at a time.
           let settling: Promise<void> | undefined
           const settle = () =>
-            (settling ??= checkJob(api, target, transcriptionId, refileWith(req, api, target, collection, options.spokenLanguage))
+            (settling ??= checkJob(api, target, transcriptionId, refileWith(req, api, target, collection, options))
               .then(
                 // A job started again from the file's bytes (its link failed) has a new id: close, and EventSource reconnects to follow it.
                 (r) => (r.status === 'processing' && (!r.vocalstack || r.vocalstack.transcriptionId === transcriptionId) ? undefined : finish(r)), (err) => finish({ error: (err as Error).message, status: 'failed' }))

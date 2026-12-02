@@ -1,13 +1,16 @@
 import type { CollectionSlug, Endpoint, PayloadRequest } from 'payload';
-import type { ArrayRow, AudioFieldConfig, StatusResponse, TranscriptSentence, VocalStackFieldData, VocalStackPluginOptions } from '../types.js';
-import { type Job, type Transcript, type Transcription, VocalStackAPI } from '../api.js';
+import type { ArrayRow, AudioFieldConfig, MetadataSync, StatusResponse, TranscriptSentence, VocalStackFieldData, VocalStackPluginOptions } from '../types.js';
+import { type CreateOptions, type Job, type Transcript, type Transcription, VocalStackAPI } from '../api.js';
 /** Whether the signed-in user may update this document, by the collection's own `access.update`. */
 export declare function canUpdate(req: PayloadRequest, collection: CollectionSlug, id: number | string): Promise<boolean>;
 type Patch = ((current: VocalStackFieldData) => VocalStackFieldData) | VocalStackFieldData;
 /** One transcribable thing: an upload document, or one row of an array field. */
 export type Target = {
+    collection: CollectionSlug;
     data: VocalStackFieldData;
     doc: Record<string, unknown>;
+    /** The array field, when the target is a row of one. */
+    field?: string;
     fileName: string;
     /** The document's id. */
     id: number | string;
@@ -28,16 +31,17 @@ at?: {
 /** A transcript's sentences, each with its words. */
 export declare function toSentences(t: Pick<Transcript, 'segments' | 'sentences'>): TranscriptSentence[];
 export declare function apiError(err: unknown): Response;
-/** Start a job for the target's file: by link when VocalStack can fetch it, otherwise (or when `asFile`) by sending the bytes. */
-export declare function startJob(req: PayloadRequest, api: VocalStackAPI, target: Target, call: {
-    idempotencyKey: string;
-    name: string;
-    spokenLanguage?: string;
-}, asFile?: boolean): Promise<Transcription & {
+/**
+ * Start a job for the target's file: by link when VocalStack can fetch it, otherwise (or when `asFile`) by
+ * sending the bytes. With `options`, the transcription is made with the site's metadata and tags
+ * (`metadataSync` is what to save beside it); they never stop the transcription.
+ */
+export declare function startJob(req: PayloadRequest, api: VocalStackAPI, target: Target, call: Omit<CreateOptions, 'metadata'>, asFile?: boolean, options?: VocalStackPluginOptions): Promise<Transcription & {
     job: Job;
+    metadataSync?: MetadataSync;
 }>;
 /** Sends the file's bytes in place of a link VocalStack could not use; the new job is saved on the target. */
-export declare function refileWith(req: PayloadRequest, api: VocalStackAPI, target: Target, collection: CollectionSlug, spokenLanguage?: string): () => Promise<StatusResponse>;
+export declare function refileWith(req: PayloadRequest, api: VocalStackAPI, target: Target, collection: CollectionSlug, options?: VocalStackPluginOptions): () => Promise<StatusResponse>;
 /**
  * Where a job stands, saving the outcome on the document once it is over: the
  * whole transcript when done, the reason when it failed. With `refile`, a job whose

@@ -6,6 +6,7 @@
  */
 
 import { VocalStack, VocalStackError } from '@vocalstack/js-sdk'
+import { createHash } from 'node:crypto'
 
 import { VERSION } from './version.js'
 
@@ -29,8 +30,18 @@ export type Job = {
 export type Transcription = {
   id: string
   job?: Job | null
+  /** VocalStack's metadata, as it stores it (dates normalised, `{}` when none). */
+  metadata?: Record<string, unknown>
   name: string
+  tags?: { id: string; name: string }[]
 }
+
+/** A transcription's metadata as sent: only the keys given change, `null` clears one. */
+export type MetadataBody = Record<string, unknown> & { custom?: Record<string, unknown> }
+
+export type MetadataField = { id: string; key: string; label: string; options?: string[]; position: number; public: boolean; system: boolean; type: string }
+
+type Tag = { id: string; name: string }
 
 export type Transcript = {
   lang?: null | string
@@ -118,6 +129,8 @@ export const UNAVAILABLE = 'VocalStack is unavailable, try again shortly.'
 export const NOT_IN_WORKSPACE =
   'This transcript is not in the connected VocalStack workspace: it was made in another workspace, or deleted in VocalStack. Transcribe the file again to work with it here.'
 
+export type CreateOptions = { idempotencyKey: string; metadata?: MetadataBody; name: string; spokenLanguage?: string }
+
 const isGone = (status: number | undefined, message: string) => status === 404 && /^no such (transcription|job)\b/i.test(message.trim())
 
 export class VocalStackAPIError extends Error {
@@ -162,11 +175,14 @@ const call = async <T>(run: () => Promise<T>): Promise<T> => {
 
 export class VocalStackAPI {
   readonly sdk: VocalStack
+  /** Names the key without holding it: for what is done once per workspace. */
+  readonly keyId: string
   readonly #apiKey: string
   readonly #baseURL: string
 
   constructor(apiKey: string, baseURL = DEFAULT_API_URL) {
     this.#apiKey = apiKey
+    this.keyId = createHash('sha256').update(apiKey).digest('hex').slice(0, 32)
     this.#baseURL = baseURL.replace(/\/+$/, '')
     this.sdk = new VocalStack({
       apiKey,
@@ -189,24 +205,94 @@ export class VocalStackAPI {
     return call(() => this.sdk.me.get() as unknown as Promise<Record<string, unknown>>)
   }
 
-  transcribeURL(url: string, opts: { idempotencyKey: string; name: string; spokenLanguage?: string }) {
+  transcribeURL(url: string, opts: CreateOptions) {
     return call(
       () =>
         this.sdk.transcriptions.create(
-          { name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) }, url } as never,
+          { metadata: opts.metadata, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) }, url } as never,
           { idempotencyKey: opts.idempotencyKey },
         ) as unknown as Promise<Transcription>,
     )
   }
 
-  transcribeFile(file: Blob, fileName: string, opts: { idempotencyKey: string; name: string; spokenLanguage?: string }) {
+  transcribeFile(file: Blob, fileName: string, opts: CreateOptions) {
     return call(
       () =>
         this.sdk.transcriptions.create(
-          { file, fileName, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) } } as never,
+          { file, fileName, metadata: opts.metadata, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) } } as never,
           { idempotencyKey: opts.idempotencyKey },
         ) as unknown as Promise<Transcription>,
     )
+  }
+
+  /** Change a transcription's metadata: only the keys given; `null` clears one. */
+  updateMetadata(transcriptionId: string, metadata: MetadataBody) {
+    return call(() => this.sdk.transcriptions.update(transcriptionId, { metadata } as never) as unknown as Promise<Transcription>)
+  }
+
+  #tagIds?: Promise<Map<string, string>>
+
+  /** The workspace's tags by lower-cased name, read once per client. */
+  #tagsByName(): Promise<Map<string, string>> {
+    if (!this.#tagIds) {
+      this.#tagIds = call(async () => new Map(((await this.sdk.tags.list()) as unknown as Tag[]).map((t) => [t.name.toLowerCase(), t.id])))
+      this.#tagIds.catch(() => (this.#tagIds = undefined))
+    }
+    return this.#tagIds
+  }
+
+  /** The tag's id, made in the workspace when it has no tag of that name (however it is cased). */
+  async #tagId(name: string): Promise<string> {
+    const known = await this.#tagsByName()
+    const id = known.get(name.toLowerCase())
+    if (id) return id
+    try {
+      const tag = (await call(() => this.sdk.tags.create({ name } as never))) as unknown as Tag
+      known.set(name.toLowerCase(), tag.id)
+      return tag.id
+    } catch (err) {
+      // Made meanwhile (another save, or someone in VocalStack): read the list again.
+      if (!(err instanceof VocalStackAPIError && err.status === 409)) throw err
+      this.#tagIds = undefined
+      const again = (await this.#tagsByName()).get(name.toLowerCase())
+      if (!again) throw err
+      return again
+    }
+  }
+
+  /** Put tags (by name) on a transcription and take others off. Tags it does not have are not an error. */
+  async tagTranscription(transcriptionId: string, add: string[], remove: string[]): Promise<void> {
+    for (const name of add) {
+      const id = await this.#tagId(name)
+      await call(() => this.sdk.tags.tagTranscriptions(id, { add: [transcriptionId] } as never))
+    }
+    if (!remove.length) return
+    const known = await this.#tagsByName()
+    for (const name of remove) {
+      const id = known.get(name.toLowerCase())
+      if (id) await call(() => this.sdk.tags.tagTranscriptions(id, { remove: [transcriptionId] } as never))
+    }
+  }
+
+  async #json<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await this.#speakerRequest(method, path, { body })
+    const parsed = (await res.json().catch(() => null)) as null | (T & { code?: string; message?: string })
+    if (res.ok) return parsed as T
+    if (res.status === 502 || res.status === 503 || res.status === 504) throw new VocalStackAPIError(503, 'unavailable', UNAVAILABLE)
+    throw new VocalStackAPIError(res.status, parsed?.code ?? 'http_error', parsed?.message ?? `VocalStack answered ${res.status}`)
+  }
+
+  /** The workspace's metadata fields: the eight system ones and its own. */
+  async metadataFields(): Promise<MetadataField[]> {
+    return (await this.#json<{ fields: MetadataField[] }>('GET', '/v1/metadata-fields')).fields
+  }
+
+  createMetadataField(field: { key: string; label: string; options?: string[]; public?: boolean; type: string }) {
+    return this.#json<MetadataField>('POST', '/v1/metadata-fields', field)
+  }
+
+  updateMetadataField(id: string, patch: { label?: string; public?: boolean }) {
+    return this.#json<MetadataField>('PATCH', `/v1/metadata-fields/${encodeURIComponent(id)}`, patch)
   }
 
   async job(transcriptionId: string) {

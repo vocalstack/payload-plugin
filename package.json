@@ -1,6 +1,6 @@
 {
   "name": "@vocalstack/payload",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "description": "VocalStack for Payload CMS: transcribe audio, translate it into other languages and read it aloud, kept in your own database and storage.",
   "license": "MIT",
   "type": "module",
@@ -51,6 +51,6 @@
   },
   "packageManager": "pnpm@10.15.1",
   "dependencies": {
-    "@vocalstack/js-sdk": "2.3.1"
+    "@vocalstack/js-sdk": "^2.6.0"
   }
 }

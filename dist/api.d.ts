@@ -6,7 +6,7 @@
  */
 import { VocalStack } from '@vocalstack/js-sdk';
 /** Lets VocalStack record transcriptions made here as origin `payload`. */
-export declare const USER_AGENT = "VocalStack-Payload/0.11.3";
+export declare const USER_AGENT = "VocalStack-Payload/0.12.0";
 export declare const DEFAULT_API_URL = "https://api.vocalstack.com";
 export declare const DEFAULT_DASHBOARD_URL = "https://app.vocalstack.com";
 export type JobState = 'cropping' | 'done' | 'failed' | 'fetching' | 'queued' | 'stopped' | 'transcribing';
@@ -27,7 +27,27 @@ export type Job = {
 export type Transcription = {
     id: string;
     job?: Job | null;
+    /** VocalStack's metadata, as it stores it (dates normalised, `{}` when none). */
+    metadata?: Record<string, unknown>;
     name: string;
+    tags?: {
+        id: string;
+        name: string;
+    }[];
+};
+/** A transcription's metadata as sent: only the keys given change, `null` clears one. */
+export type MetadataBody = Record<string, unknown> & {
+    custom?: Record<string, unknown>;
+};
+export type MetadataField = {
+    id: string;
+    key: string;
+    label: string;
+    options?: string[];
+    position: number;
+    public: boolean;
+    system: boolean;
+    type: string;
 };
 export type Transcript = {
     lang?: null | string;
@@ -110,6 +130,12 @@ export type Languages = {
 export declare const UNAVAILABLE = "VocalStack is unavailable, try again shortly.";
 /** A stored transcription the connected key cannot see: made in another workspace (the workspace was changed), or deleted. */
 export declare const NOT_IN_WORKSPACE = "This transcript is not in the connected VocalStack workspace: it was made in another workspace, or deleted in VocalStack. Transcribe the file again to work with it here.";
+export type CreateOptions = {
+    idempotencyKey: string;
+    metadata?: MetadataBody;
+    name: string;
+    spokenLanguage?: string;
+};
 export declare class VocalStackAPIError extends Error {
     code: string;
     status: number;
@@ -118,18 +144,29 @@ export declare class VocalStackAPIError extends Error {
 export declare class VocalStackAPI {
     #private;
     readonly sdk: VocalStack;
+    /** Names the key without holding it: for what is done once per workspace. */
+    readonly keyId: string;
     constructor(apiKey: string, baseURL?: string);
     me(): Promise<Record<string, unknown>>;
-    transcribeURL(url: string, opts: {
-        idempotencyKey: string;
-        name: string;
-        spokenLanguage?: string;
-    }): Promise<Transcription>;
-    transcribeFile(file: Blob, fileName: string, opts: {
-        idempotencyKey: string;
-        name: string;
-        spokenLanguage?: string;
-    }): Promise<Transcription>;
+    transcribeURL(url: string, opts: CreateOptions): Promise<Transcription>;
+    transcribeFile(file: Blob, fileName: string, opts: CreateOptions): Promise<Transcription>;
+    /** Change a transcription's metadata: only the keys given; `null` clears one. */
+    updateMetadata(transcriptionId: string, metadata: MetadataBody): Promise<Transcription>;
+    /** Put tags (by name) on a transcription and take others off. Tags it does not have are not an error. */
+    tagTranscription(transcriptionId: string, add: string[], remove: string[]): Promise<void>;
+    /** The workspace's metadata fields: the eight system ones and its own. */
+    metadataFields(): Promise<MetadataField[]>;
+    createMetadataField(field: {
+        key: string;
+        label: string;
+        options?: string[];
+        public?: boolean;
+        type: string;
+    }): Promise<MetadataField>;
+    updateMetadataField(id: string, patch: {
+        label?: string;
+        public?: boolean;
+    }): Promise<MetadataField>;
     job(transcriptionId: string): Promise<Job>;
     /** Stop a job before it is done. Its job fails with `stopped`; what was transcribed so far stays in VocalStack. */
     stop(transcriptionId: string, reason?: string): Promise<unknown>;

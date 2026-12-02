@@ -5,6 +5,7 @@
  * Contract: https://api.vocalstack.com/v1/openapi.json
  */
 import { VocalStack, VocalStackError } from '@vocalstack/js-sdk';
+import { createHash } from 'node:crypto';
 import { VERSION } from './version.js';
 /** Lets VocalStack record transcriptions made here as origin `payload`. */
 export const USER_AGENT = `VocalStack-Payload/${VERSION}`;
@@ -75,10 +76,13 @@ const call = async (run) => {
 };
 export class VocalStackAPI {
     sdk;
+    /** Names the key without holding it: for what is done once per workspace. */
+    keyId;
     #apiKey;
     #baseURL;
     constructor(apiKey, baseURL = DEFAULT_API_URL) {
         this.#apiKey = apiKey;
+        this.keyId = createHash('sha256').update(apiKey).digest('hex').slice(0, 32);
         this.#baseURL = baseURL.replace(/\/+$/, '');
         this.sdk = new VocalStack({
             apiKey,
@@ -100,10 +104,79 @@ export class VocalStackAPI {
         return call(() => this.sdk.me.get());
     }
     transcribeURL(url, opts) {
-        return call(() => this.sdk.transcriptions.create({ name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) }, url }, { idempotencyKey: opts.idempotencyKey }));
+        return call(() => this.sdk.transcriptions.create({ metadata: opts.metadata, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) }, url }, { idempotencyKey: opts.idempotencyKey }));
     }
     transcribeFile(file, fileName, opts) {
-        return call(() => this.sdk.transcriptions.create({ file, fileName, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) } }, { idempotencyKey: opts.idempotencyKey }));
+        return call(() => this.sdk.transcriptions.create({ file, fileName, metadata: opts.metadata, name: opts.name, settings: { summary: true, title: true, summaryTranslations: true, ...(opts.spokenLanguage ? { spokenLanguage: opts.spokenLanguage } : {}) } }, { idempotencyKey: opts.idempotencyKey }));
+    }
+    /** Change a transcription's metadata: only the keys given; `null` clears one. */
+    updateMetadata(transcriptionId, metadata) {
+        return call(() => this.sdk.transcriptions.update(transcriptionId, { metadata }));
+    }
+    #tagIds;
+    /** The workspace's tags by lower-cased name, read once per client. */
+    #tagsByName() {
+        if (!this.#tagIds) {
+            this.#tagIds = call(async () => new Map((await this.sdk.tags.list()).map((t) => [t.name.toLowerCase(), t.id])));
+            this.#tagIds.catch(() => (this.#tagIds = undefined));
+        }
+        return this.#tagIds;
+    }
+    /** The tag's id, made in the workspace when it has no tag of that name (however it is cased). */
+    async #tagId(name) {
+        const known = await this.#tagsByName();
+        const id = known.get(name.toLowerCase());
+        if (id)
+            return id;
+        try {
+            const tag = (await call(() => this.sdk.tags.create({ name })));
+            known.set(name.toLowerCase(), tag.id);
+            return tag.id;
+        }
+        catch (err) {
+            // Made meanwhile (another save, or someone in VocalStack): read the list again.
+            if (!(err instanceof VocalStackAPIError && err.status === 409))
+                throw err;
+            this.#tagIds = undefined;
+            const again = (await this.#tagsByName()).get(name.toLowerCase());
+            if (!again)
+                throw err;
+            return again;
+        }
+    }
+    /** Put tags (by name) on a transcription and take others off. Tags it does not have are not an error. */
+    async tagTranscription(transcriptionId, add, remove) {
+        for (const name of add) {
+            const id = await this.#tagId(name);
+            await call(() => this.sdk.tags.tagTranscriptions(id, { add: [transcriptionId] }));
+        }
+        if (!remove.length)
+            return;
+        const known = await this.#tagsByName();
+        for (const name of remove) {
+            const id = known.get(name.toLowerCase());
+            if (id)
+                await call(() => this.sdk.tags.tagTranscriptions(id, { remove: [transcriptionId] }));
+        }
+    }
+    async #json(method, path, body) {
+        const res = await this.#speakerRequest(method, path, { body });
+        const parsed = (await res.json().catch(() => null));
+        if (res.ok)
+            return parsed;
+        if (res.status === 502 || res.status === 503 || res.status === 504)
+            throw new VocalStackAPIError(503, 'unavailable', UNAVAILABLE);
+        throw new VocalStackAPIError(res.status, parsed?.code ?? 'http_error', parsed?.message ?? `VocalStack answered ${res.status}`);
+    }
+    /** The workspace's metadata fields: the eight system ones and its own. */
+    async metadataFields() {
+        return (await this.#json('GET', '/v1/metadata-fields')).fields;
+    }
+    createMetadataField(field) {
+        return this.#json('POST', '/v1/metadata-fields', field);
+    }
+    updateMetadataField(id, patch) {
+        return this.#json('PATCH', `/v1/metadata-fields/${encodeURIComponent(id)}`, patch);
     }
     async job(transcriptionId) {
         try {

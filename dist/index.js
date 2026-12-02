@@ -1,5 +1,6 @@
 import { bulkEndpoints } from './endpoints/bulk.js';
 import { connectionEndpoints } from './endpoints/connection.js';
+import { metadataAfterChange, metadataEndpoints } from './endpoints/metadata.js';
 import { refreshAfterRead, speechEndpoints } from './endpoints/speech.js';
 import { streamEndpoint } from './endpoints/stream.js';
 import { transcribeEndpoints } from './endpoints/transcribe.js';
@@ -9,6 +10,7 @@ import { readingsCollection, readingsSlug } from './readings.js';
 import { settingsGlobal } from './settings.js';
 export { spokenSentences, timedTokens, transcriptText } from './text.js';
 export { migrateSpeakerFields, speakerData } from './endpoints/voices.js';
+export { syncMetadata } from './endpoints/metadata.js';
 export { VERSION } from './version.js';
 const isAudioDoc = (data) => typeof data?.mimeType === 'string' && data.mimeType.startsWith('audio/');
 /** An upload collection that can hold audio: `audio/*`, a wildcard, or no restriction at all. */
@@ -72,6 +74,8 @@ function transcriptionFields(enabled, options, target) {
                 { name: 'speech', type: 'json', ...hidden },
                 // Readings in speakers' cloned voices, or in stock ones (set from the translations panel).
                 { name: 'voices', type: 'select', defaultValue: 'synthetic', options: ['synthetic', 'cloned'], ...hidden },
+                // { transcriptionId, hash, tags, at, error }: the metadata and tags last sent to VocalStack.
+                { name: 'metadataSync', type: 'json', ...hidden },
                 ...(enabled
                     ? [
                         {
@@ -177,6 +181,7 @@ export const vocalstackPlugin = (options = {}) => (config) => {
             throw new Error(`vocalstackPlugin: no collection "${v.collection}" for speakers`);
     }
     const updateCheck = enabled && options.updateCheck !== false;
+    const registry = { collections: {}, options };
     return {
         ...config,
         admin: updateCheck
@@ -201,6 +206,7 @@ export const vocalstackPlugin = (options = {}) => (config) => {
             const isUpload = uploads.has(collection.slug);
             if (!isUpload && !rowFields.length)
                 return collection;
+            registry.collections[collection.slug] = { isUpload, rowFields };
             let fields = isUpload ? [...collection.fields, ...transcriptionFields(enabled, options, { condition: isAudioDoc, sidebar: true })] : collection.fields;
             for (const row of rowFields) {
                 const condition = (_, siblingData) => (row.condition ? row.condition(siblingData) : true);
@@ -218,6 +224,7 @@ export const vocalstackPlugin = (options = {}) => (config) => {
                         ...bulkEndpoints(collection.slug, options, rowFields, isUpload),
                         streamEndpoint(collection.slug, options, rowFields),
                         ...speechEndpoints(collection.slug, options, rowFields),
+                        ...metadataEndpoints(collection.slug, options, rowFields, isUpload),
                     ]
                     : collection.endpoints,
                 admin: enabled && options.bulkTranscribe !== false
@@ -234,10 +241,15 @@ export const vocalstackPlugin = (options = {}) => (config) => {
                     : collection.admin,
                 fields,
                 hooks: enabled
-                    ? { ...collection.hooks, afterRead: [...(collection.hooks?.afterRead ?? []), readingsAfterRead(options, rowFields, isUpload)] }
+                    ? {
+                        ...collection.hooks,
+                        afterChange: [...(collection.hooks?.afterChange ?? []), metadataAfterChange(options, rowFields, isUpload)],
+                        afterRead: [...(collection.hooks?.afterRead ?? []), readingsAfterRead(options, rowFields, isUpload)],
+                    }
                     : collection.hooks,
             };
         }),
+        custom: enabled ? { ...config.custom, vocalstack: registry } : config.custom,
         endpoints: enabled ? [...(config.endpoints ?? []), ...connectionEndpoints(options), ...lookupEndpoints(options), versionEndpoint(options)] : config.endpoints,
         globals: [...(config.globals ?? []), settingsGlobal(options)],
     };

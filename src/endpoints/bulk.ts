@@ -114,8 +114,8 @@ export function bulkEndpoints(collection: CollectionSlug, options: VocalStackPlu
             }
             try {
               const call = { idempotencyKey: `payload:${collection}:${id}:${randomUUID()}`, name: target.name, spokenLanguage: options.spokenLanguage }
-              const tx = await startJob(req, api, target, call)
-              await target.save({ error: null, recordingId: null, status: 'processing', transcriptionId: tx.id })
+              const tx = await startJob(req, api, target, call, false, options)
+              await target.save({ error: null, recordingId: null, status: 'processing', transcriptionId: tx.id, ...(tx.metadataSync ? { metadataSync: tx.metadataSync } : {}) })
               result.started++
             } catch (err) {
               if (stopsAll(err)) {
@@ -166,7 +166,7 @@ export function bulkEndpoints(collection: CollectionSlug, options: VocalStackPlu
           const target = await locate(req, collection, options, rowFields, 'admin', at)
           if (target instanceof Response || target.data.status !== 'processing' || !target.data.transcriptionId) return
           try {
-            const status = await checkJob(api, target, target.data.transcriptionId, refileWith(req, api, target, collection, options.spokenLanguage), false)
+            const status = await checkJob(api, target, target.data.transcriptionId, refileWith(req, api, target, collection, options), false)
             if (status.status === 'processing') {
               result.processing++
               result.jobs.push({ id: at.id, phase: phaseOf(status.phase, status.progress ?? 0), progress: Math.round(status.progress ?? 0), row: at.row })

@@ -60,6 +60,11 @@ Then run `payload generate:importmap`. The plugin adds fields to the targeted co
 | `speakers` | none | Collections of people saved as VocalStack speakers, each with a cloned voice; see below. (`voices`, its name in 0.5, still works.) |
 | `readings` | `{ slug: 'vocalstack-readings' }` | The upload collection finished readings are kept in, added by the plugin; `overrides: (collection) => collection` adjusts it. `false` streams readings from VocalStack instead. See below for bringing your own. |
 | `listeners` | off | `true`, or `{ languages?, speak?, access?, perHour? }`: let visitors ask for a transcript in their language; see below. |
+| `metadata` | none | `({ collection, doc, field, row, req }) => MetadataPatch`: VocalStack metadata for each transcription, from its document; see below. |
+| `tags` | none | `({ collection, doc, field, row, req }) => string[]`: VocalStack tags for each transcription, by name; see below. |
+| `externalId` | `<collection>:<id>` (`<collection>:<id>:<row id>` for an audio row) | `(args) => string`: the transcription's `externalId`, unique in the workspace. `false` sends none. |
+| `externalURL` | none | `(args) => string`: the transcription's `externalUrl`, e.g. the document's public page. |
+| `metadataFields` | none | `[{ key, label, type, public?, options? }]`: workspace fields made (or set public) before metadata is first written; see below. |
 | `voiceMode` | the transcript's toggle | `({ collection, doc, req, row }) => 'synthetic' \| 'cloned' \| undefined`: the site decides how transcripts are read aloud, and the toggle is hidden. See below. |
 
 ### Updates
@@ -112,6 +117,52 @@ export const TranscribedCell = ({ cellData, rowData }) => {
 ```
 
 Every call to VocalStack says `User-Agent: VocalStack-Payload/<version>`, so its transcriptions are recorded as origin `payload`.
+
+### Metadata and tags
+
+Every transcription the plugin makes can carry VocalStack metadata and tags taken from its document, so it can be found, filtered (`GET /v1/transcriptions?metadata[preacher]=John Smith`, `?tag=`) and shown with its details in VocalStack and on its share links.
+
+```ts
+vocalstackPlugin({
+  // VocalStack's system fields (recordedAt, location, event, description, externalId, externalUrl, episode,
+  // license) and the workspace's own under `custom`. Only the keys given change; null clears one.
+  metadata: async ({ doc, req }) => ({
+    recordedAt: String(doc.date).slice(0, 10), // YYYY-MM-DD, or an RFC 3339 time, or a Date
+    description: (doc.description as string) || null,
+    custom: { speaker: doc.speakerName as string, episodeKind: 'interview' },
+  }),
+  tags: ({ doc }) => [doc.category as string, 'Podcast'],
+  externalURL: ({ doc }) => `https://example.com/episodes/${doc.slug}`,
+  // Optional: fields with a label, a type and public (shown to listeners) set up front.
+  metadataFields: [{ key: 'speaker', label: 'Speaker', type: 'choice', public: true }],
+})
+```
+
+- **When it is sent:** with the transcription when it is made (the Transcribe button, the list, a file sent again after its link failed), and after every save of the document that holds it (after the response, in the background), with what the functions answer then. The plugin keeps what it last sent in `vocalstack.metadataSync` (`{ transcriptionId, hash, tags, at, error }`, no key or secret), so a save that changes nothing sends nothing, and the plugin's own saves (progress, transcripts, readings) send nothing either.
+- **Metadata never stops a transcription:** a value VocalStack refuses (a type that does not fit its field, a key that may not make fields) makes the transcription without metadata; the reason is kept in `metadataSync.error` and the next save tries again.
+- **`externalId`** is on by default and unique in the workspace. Transcribing a document again takes it off the earlier transcription first. If another transcription holds it, the new one is made without metadata and `metadataSync.error` says so.
+- **Custom fields** a key has no field for yet are made by VocalStack on first use: `text` for a string, `number`, `boolean`, `multi_choice` for a list, labelled from the key ("sermonSeries" → "Sermon series") and private. `metadataFields` makes them up front instead, with your label, type (`text`, `long_text`, `number`, `boolean`, `date`, `datetime`, `link`, `choice`, `multi_choice`) and `public`. Existing fields keep their type; their label and `public` are set as given (once per server start).
+- **Tags** are made in the workspace when missing (up to 200 a workspace, names 1 to 40 characters). A tag the plugin put on and no longer lists is taken off; tags someone added in VocalStack stay.
+- **A key left out (or `undefined`) is left as it is** in VocalStack; `null` clears it (on a new transcription `null` is the same as leaving it out).
+- **`metadata` answering `undefined` sends nothing for that transcription**: no metadata, no `externalId`, no tags. Every function is called for every transcription of the plugin's collections, upload documents (`row` and `field` unset) and audio rows alike, so guard with `collection`: `metadata: ({ collection, doc }) => (collection === 'sermons' ? {…} : undefined)`. Answering `{}` sends only the defaults.
+
+Documents transcribed before the mapping existed, or before you changed it, get theirs on their next save, or all at once:
+
+```ts
+// scripts/vocalstack-sync.ts: `payload run scripts/vocalstack-sync.ts`
+import { getPayload } from 'payload'
+import config from '@payload-config'
+import { syncMetadata } from '@vocalstack/payload'
+
+const payload = await getPayload({ config })
+const result = await syncMetadata(payload, { onProgress: (r, c) => console.log(c, r.synced, r.unchanged, r.failed.length) })
+console.log(result) // { synced, unchanged, failed: [{ collection, id, row?, error }] }
+process.exit(0)
+```
+
+`syncMetadata(payload, { collections?, force? })` goes through every transcribed document of the plugin's collections and sends only what changed (`force: true` sends everything again). `POST /api/<collection>/vocalstack/sync-metadata { ids, force? }` does the same for up to 25 documents, for anyone who may update them.
+
+After updating to 0.12, run `payload migrate:create` (Postgres, SQLite): the `vocalstack` group has a new JSON column, `metadataSync`.
 
 ### Speakers
 

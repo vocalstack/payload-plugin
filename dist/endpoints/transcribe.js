@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_API_URL, NOT_IN_WORKSPACE, VocalStackAPI, VocalStackAPIError } from '../api.js';
 import { fetchFile, isPublicURL, resolveFileURL } from '../fileSource.js';
+import { createWithMetadata, desiredFor, ensureFields, OWN_SAVE, pushMetadata } from '../metadata.js';
 import { attachWords, transcriptText } from '../text.js';
 import { resolveAPIKey } from '../settings.js';
 const json = (body, status = 200) => Response.json(body, { status });
@@ -53,6 +54,7 @@ at) {
         if (!upload.mimeType?.startsWith('audio/'))
             return json({ error: 'Only audio files can be transcribed.' }, 400);
         return {
+            collection,
             data: upload.vocalstack ?? {},
             doc,
             fileName: upload.filename ?? 'audio',
@@ -61,7 +63,7 @@ at) {
             save: (patch) => serially(`${collection}:${id}`, async () => {
                 const fresh = (typeof patch === 'function' ? (await find(true)) : null) ?? upload;
                 const vocalstack = merge(fresh.vocalstack, patch);
-                await req.payload.update({ id, collection, data: { vocalstack }, depth: 0, overrideAccess: true, req });
+                await req.payload.update({ id, collection, context: { [OWN_SAVE]: true }, data: { vocalstack }, depth: 0, overrideAccess: true, req });
                 return vocalstack;
             }),
             url: () => resolveFileURL(req, collection, upload, options),
@@ -76,8 +78,10 @@ at) {
         return json({ error: 'Save the document first, then transcribe.' }, 404);
     const base = req.payload.config.serverURL || req.origin;
     return {
+        collection,
         data: row.vocalstack ?? {},
         doc,
+        field,
         fileName: 'audio',
         id,
         name: config.name?.({ doc, row }) ?? (typeof doc.title === 'string' && doc.title ? doc.title : `${collection} ${id}`),
@@ -94,7 +98,7 @@ at) {
             });
             if (!saved)
                 throw new Error('That row was removed.');
-            await req.payload.update({ id, collection, data: { [field]: rows }, depth: 0, overrideAccess: true, req });
+            await req.payload.update({ id, collection, context: { [OWN_SAVE]: true }, data: { [field]: rows }, depth: 0, overrideAccess: true, req });
             return saved;
         }),
         url: async () => {
@@ -125,23 +129,45 @@ export function apiError(err) {
  * or could not be reached or found from VocalStack. Payload may still read the file.
  */
 const REFILE_CODES = new Set(['link_empty', 'link_not_found', 'link_refused', 'link_unreachable']);
-/** Start a job for the target's file: by link when VocalStack can fetch it, otherwise (or when `asFile`) by sending the bytes. */
-export async function startJob(req, api, target, call, asFile = false) {
+/**
+ * Start a job for the target's file: by link when VocalStack can fetch it, otherwise (or when `asFile`) by
+ * sending the bytes. With `options`, the transcription is made with the site's metadata and tags
+ * (`metadataSync` is what to save beside it); they never stop the transcription.
+ */
+export async function startJob(req, api, target, call, asFile = false, options) {
     const url = await target.url();
     if (!url)
         throw new Error('There is no audio file here.');
-    const tx = !asFile && isPublicURL(url)
-        ? await api.transcribeURL(url, call)
-        : await api.transcribeFile(await fetchFile(req, url), decodeURIComponent(new URL(url).pathname.split('/').pop() || target.fileName), call);
+    const warn = (err) => void req.payload.logger.warn({ err, msg: `VocalStack: metadata for ${target.collection} ${target.id}` });
+    const desired = options ? await desiredFor(options, target, req).catch((err) => void warn(err)) : undefined;
+    if (desired && options)
+        await ensureFields(api, options).catch(warn);
+    const byLink = !asFile && isPublicURL(url);
+    let file;
+    const make = async (metadata, attempt) => {
+        const opts = { ...call, idempotencyKey: attempt ? `${call.idempotencyKey}:${attempt}` : call.idempotencyKey, metadata };
+        if (byLink)
+            return api.transcribeURL(url, opts);
+        file ??= await fetchFile(req, url);
+        return api.transcribeFile(file, decodeURIComponent(new URL(url).pathname.split('/').pop() || target.fileName), opts);
+    };
+    const made = await createWithMetadata(api, desired ?? undefined, target.data.transcriptionId, make);
+    const tx = made.tx;
     if (!tx.job)
         throw new Error('VocalStack did not start a job for this file.');
-    return tx;
+    if (!desired)
+        return tx;
+    if (made.error)
+        warn(new Error(made.error));
+    const metadataSync = await pushMetadata(api, tx.id, desired, undefined, { metadata: { error: made.error, sent: made.metadata } }).then((r) => r.sync, (err) => ({ at: new Date().toISOString(), error: err instanceof Error ? err.message : String(err), hash: null, tags: [], transcriptionId: tx.id }));
+    return { ...tx, metadataSync };
 }
 /** Sends the file's bytes in place of a link VocalStack could not use; the new job is saved on the target. */
-export function refileWith(req, api, target, collection, spokenLanguage) {
+export function refileWith(req, api, target, collection, options) {
     return async () => {
-        const tx = await startJob(req, api, target, { idempotencyKey: `payload:${collection}:${target.id}:${randomUUID()}`, name: target.name, spokenLanguage }, true);
-        const vocalstack = await target.save({ error: null, status: 'processing', transcriptionId: tx.id });
+        const call = { idempotencyKey: `payload:${collection}:${target.id}:${randomUUID()}`, name: target.name, spokenLanguage: options?.spokenLanguage };
+        const tx = await startJob(req, api, target, call, true, options);
+        const vocalstack = await target.save({ error: null, status: 'processing', transcriptionId: tx.id, ...(tx.metadataSync ? { metadataSync: tx.metadataSync } : {}) });
         return { phase: tx.job.state, progress: 0, status: 'processing', vocalstack };
     };
 }
@@ -252,8 +278,8 @@ export function transcribeEndpoints(collection, options, rowFields) {
                 const api = new VocalStackAPI(apiKey, apiURL);
                 const call = { idempotencyKey: `payload:${collection}:${id}:${randomUUID()}`, name: target.name, spokenLanguage: options.spokenLanguage };
                 try {
-                    const tx = await startJob(req, api, target, call);
-                    const vocalstack = await target.save({ error: null, recordingId: null, status: 'processing', transcriptionId: tx.id });
+                    const tx = await startJob(req, api, target, call, false, options);
+                    const vocalstack = await target.save({ error: null, recordingId: null, status: 'processing', transcriptionId: tx.id, ...(tx.metadataSync ? { metadataSync: tx.metadataSync } : {}) });
                     return json({ phase: tx.job.state, progress: 0, status: 'processing', vocalstack }, 202);
                 }
                 catch (err) {
@@ -279,7 +305,7 @@ export function transcribeEndpoints(collection, options, rowFields) {
                     return json({ code: 'not_connected', error: 'Connect VocalStack first.' }, 409);
                 try {
                     const api = new VocalStackAPI(apiKey, apiURL);
-                    return json(await checkJob(api, target, field.transcriptionId, refileWith(req, api, target, collection, options.spokenLanguage)));
+                    return json(await checkJob(api, target, field.transcriptionId, refileWith(req, api, target, collection, options)));
                 }
                 catch (err) {
                     return apiError(err);
@@ -312,7 +338,7 @@ export function transcribeEndpoints(collection, options, rowFields) {
                 catch (err) {
                     // Too late to stop: the job ended meanwhile, so take its outcome instead.
                     if (err instanceof VocalStackAPIError && err.status === 409)
-                        return json(await checkJob(api, target, transcriptionId, refileWith(req, api, target, collection, options.spokenLanguage)).catch(() => restore(target)));
+                        return json(await checkJob(api, target, transcriptionId, refileWith(req, api, target, collection, options)).catch(() => restore(target)));
                     return apiError(err);
                 }
             },

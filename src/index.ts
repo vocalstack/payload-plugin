@@ -4,17 +4,20 @@ import type { ArrayRow, AudioFieldConfig, UploadDoc, VocalStackPluginOptions } f
 
 import { bulkEndpoints } from './endpoints/bulk.js'
 import { connectionEndpoints } from './endpoints/connection.js'
+import { metadataAfterChange, metadataEndpoints } from './endpoints/metadata.js'
 import { refreshAfterRead, speechEndpoints } from './endpoints/speech.js'
 import { streamEndpoint } from './endpoints/stream.js'
 import { transcribeEndpoints } from './endpoints/transcribe.js'
 import { versionEndpoint } from './endpoints/version.js'
 import { lookupEndpoints, speakerEndpoints } from './endpoints/voices.js'
+import type { Registry } from './metadata.js'
 import { readingsCollection, readingsSlug } from './readings.js'
 import { settingsGlobal } from './settings.js'
 
 export type * from './types.js'
 export { spokenSentences, timedTokens, transcriptText } from './text.js'
 export { migrateSpeakerFields, speakerData } from './endpoints/voices.js'
+export { syncMetadata } from './endpoints/metadata.js'
 export { VERSION } from './version.js'
 
 const isAudioDoc = (data: Record<string, unknown> | undefined) => typeof data?.mimeType === 'string' && data.mimeType.startsWith('audio/')
@@ -83,6 +86,8 @@ function transcriptionFields(enabled: boolean, options: VocalStackPluginOptions,
         { name: 'speech', type: 'json', ...hidden },
         // Readings in speakers' cloned voices, or in stock ones (set from the translations panel).
         { name: 'voices', type: 'select', defaultValue: 'synthetic', options: ['synthetic', 'cloned'], ...hidden },
+        // { transcriptionId, hash, tags, at, error }: the metadata and tags last sent to VocalStack.
+        { name: 'metadataSync', type: 'json', ...hidden },
         ...(enabled
           ? [
               {
@@ -191,6 +196,7 @@ export const vocalstackPlugin =
     }
 
     const updateCheck = enabled && options.updateCheck !== false
+    const registry: Registry = { collections: {}, options }
 
     return {
       ...config,
@@ -215,6 +221,7 @@ export const vocalstackPlugin =
         const rowFields = audioFields.filter((f) => f.collection === collection.slug)
         const isUpload = uploads.has(collection.slug)
         if (!isUpload && !rowFields.length) return collection
+        registry.collections[collection.slug] = { isUpload, rowFields }
 
         let fields = isUpload ? [...collection.fields, ...transcriptionFields(enabled, options, { condition: isAudioDoc, sidebar: true })] : collection.fields
         for (const row of rowFields) {
@@ -233,6 +240,7 @@ export const vocalstackPlugin =
                 ...bulkEndpoints(collection.slug, options, rowFields, isUpload),
                 streamEndpoint(collection.slug, options, rowFields),
                 ...speechEndpoints(collection.slug, options, rowFields),
+                ...metadataEndpoints(collection.slug, options, rowFields, isUpload),
               ]
             : collection.endpoints,
           admin:
@@ -250,10 +258,15 @@ export const vocalstackPlugin =
               : collection.admin,
           fields,
           hooks: enabled
-            ? { ...collection.hooks, afterRead: [...(collection.hooks?.afterRead ?? []), readingsAfterRead(options, rowFields, isUpload)] }
+            ? {
+                ...collection.hooks,
+                afterChange: [...(collection.hooks?.afterChange ?? []), metadataAfterChange(options, rowFields, isUpload)],
+                afterRead: [...(collection.hooks?.afterRead ?? []), readingsAfterRead(options, rowFields, isUpload)],
+              }
             : collection.hooks,
         }
       }),
+      custom: enabled ? { ...config.custom, vocalstack: registry } : config.custom,
       endpoints: enabled ? [...(config.endpoints ?? []), ...connectionEndpoints(options), ...lookupEndpoints(options), versionEndpoint(options)] : config.endpoints,
       globals: [...(config.globals ?? []), settingsGlobal(options)],
     }

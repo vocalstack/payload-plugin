@@ -102,6 +102,102 @@ export type VocalStackPluginOptions = {
         req: PayloadRequest;
         row?: ArrayRow;
     }) => Promise<undefined | VoiceMode> | undefined | VoiceMode;
+    /**
+     * VocalStack metadata for each transcription, from the document (and row) it belongs to: sent when the
+     * transcription is made, and again whenever the document is saved with different values. Only the keys
+     * given change; `null` clears one. Workspace fields go under `custom` (a key VocalStack has no field for
+     * yet makes one, typed by its value). See also `externalId`, `externalURL` and `metadataFields`.
+     * Answer `undefined` to send nothing at all for that transcription (no metadata, no `externalId`,
+     * no tags); `{}` sends only the defaults (`externalId`, `externalURL`).
+     */
+    metadata?: (args: MetadataArgs) => MetadataPatch | Promise<MetadataPatch | undefined> | undefined;
+    /**
+     * VocalStack tags for each transcription, by name (1 to 40 characters; made in the workspace when missing).
+     * Tags the plugin put on and no longer listed are taken off again; tags added in VocalStack are left alone.
+     */
+    tags?: (args: MetadataArgs) => Promise<string[] | undefined> | string[] | undefined;
+    /**
+     * The transcription's `externalId` in VocalStack (unique in the workspace). Default `<collection>:<id>`
+     * for an upload, `<collection>:<id>:<row id>` for an audio row. `false` sends none.
+     */
+    externalId?: ((args: MetadataArgs) => null | Promise<null | string | undefined> | string | undefined) | false;
+    /** The transcription's `externalUrl` in VocalStack: the document's public page, for example. Default: none. */
+    externalURL?: (args: MetadataArgs) => null | Promise<null | string | undefined> | string | undefined;
+    /**
+     * Metadata fields to have in the workspace, made when missing (and their label and `public` set as given)
+     * before the plugin first writes metadata. Without it a custom key is made on first use, as `text`
+     * (a string), `number`, `boolean` or `multi_choice` (a list), labelled from its key and private.
+     */
+    metadataFields?: MetadataFieldSpec[];
+};
+/** What `metadata`, `tags`, `externalId` and `externalURL` are given: one transcribable thing. */
+export type MetadataArgs = {
+    collection: CollectionSlug;
+    /** The document, at depth 0 (relationships are ids). */
+    doc: Record<string, unknown>;
+    /** The audio row's array field, for an audio row. */
+    field?: string;
+    req: PayloadRequest;
+    /** The audio row, for an audio row. */
+    row?: ArrayRow;
+};
+/** One metadata value: a list of strings is a `multi_choice` field's choices. `null` clears it. */
+export type MetadataValue = boolean | null | number | string | string[];
+/**
+ * Changes to a transcription's VocalStack metadata. Only the keys given change; `null` clears one.
+ * `recordedAt` is a `YYYY-MM-DD` date or an RFC 3339 time (a `Date` is sent as its time).
+ */
+export type MetadataPatch = {
+    custom?: Record<string, MetadataValue | undefined>;
+    description?: null | string;
+    episode?: null | number;
+    event?: null | string;
+    externalId?: null | string;
+    externalUrl?: null | string;
+    license?: null | string;
+    location?: null | string;
+    recordedAt?: Date | null | string;
+};
+export type MetadataFieldType = 'boolean' | 'choice' | 'date' | 'datetime' | 'link' | 'long_text' | 'multi_choice' | 'number' | 'text';
+/** A workspace metadata field the site relies on (or one of the eight system fields, to set its `public`). */
+export type MetadataFieldSpec = {
+    /** The key values go under: `metadata.custom.<key>`, or a system field's key (`recordedAt`, `location`, …). */
+    key: string;
+    /** 1 to 60 characters. Set on a field the site made; a system field keeps its own. */
+    label: string;
+    /** For `choice` and `multi_choice`: the choices to start with (VocalStack adds new ones as they are written). */
+    options?: string[];
+    /** Shown to listeners on the transcription's share links. Left as it is when not given (new fields: private). */
+    public?: boolean;
+    /** Used when the field is made; an existing field keeps its type. */
+    type: MetadataFieldType;
+};
+/**
+ * What the plugin last sent for a transcription's metadata and tags (`vocalstack.metadataSync`), so a save
+ * that changes nothing VocalStack holds sends nothing.
+ */
+export type MetadataSync = {
+    at: string;
+    /** Why the last attempt did not go through; it is tried again on the next save or sync. */
+    error?: null | string;
+    /** Of the metadata last accepted; `null` when it was not. */
+    hash: null | string;
+    /** The tags the plugin put on, by name. */
+    tags: string[];
+    transcriptionId: string;
+};
+/** What `syncMetadata` (and `POST /api/<collection>/vocalstack/sync-metadata`) did. */
+export type MetadataSyncResult = {
+    failed: {
+        collection: string;
+        error: string;
+        id: number | string;
+        row?: string;
+    }[];
+    /** Transcriptions whose metadata or tags were sent. */
+    synced: number;
+    /** Transcriptions VocalStack already had up to date. */
+    unchanged: number;
 };
 export type ListenerOptions = {
     /** Languages visitors may ask for. Default: every language VocalStack translates. */
@@ -255,6 +351,8 @@ export type VocalStackFieldData = {
     speech?: null | Record<string, Speech>;
     /** The voices readings of this transcript are made in. Default `synthetic`. */
     voices?: null | VoiceMode;
+    /** What the plugin last sent as the transcription's metadata and tags. */
+    metadataSync?: MetadataSync | null;
 };
 /** `cloned`: each speaker's own cloned voice, where they have one; `synthetic`: VocalStack's stock voices. */
 export type VoiceMode = 'cloned' | 'synthetic';
